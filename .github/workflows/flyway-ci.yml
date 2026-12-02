@@ -31,15 +31,54 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Provision warehouse roles
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i \
+            -e POSTGRES_MIGRATOR_PASSWORD=ci_migrator \
+            -e POSTGRES_ETL_PASSWORD=ci_etl \
+            -e POSTGRES_API_PASSWORD=ci_api \
+            -e POSTGRES_DASHBOARD_PASSWORD=ci_dashboard \
+            "$POSTGRES_CONTAINER" psql -X -U warehouse -d warehouse \
+            < core/db/roles/provision.sql
+
       - name: Run Flyway Migration Test
         run: |
-          # Chạy migrate thật lên database tạm của GitHub Actions
           docker run --rm --network host \
-            -v "${{ github.workspace }}/db/migration:/flyway/sql:ro" \
+            -e FLYWAY_PASSWORD=ci_migrator \
+            --mount "type=bind,source=${GITHUB_WORKSPACE}/core/db/migration,target=/flyway/sql,readonly" \
             flyway/flyway:10-alpine \
             -url="jdbc:postgresql://localhost:5432/warehouse" \
-            -user="warehouse" \
-            -password="warehouse" \
+            -user="warehouse_migrator" \
             -locations="filesystem:/flyway/sql" \
             -connectRetries=60 \
             migrate
+
+      - name: Configure warehouse grants
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U warehouse -d warehouse \
+            < core/db/roles/configure_warehouse.sql
+
+      - name: Verify warehouse_api least-privilege
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i -e PGPASSWORD=ci_api "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U warehouse_api -d warehouse < core/db/tests/check_warehouse_api_privileges.sql
+
+  unit-and-contract-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit and contract tests
+        run: python -m unittest discover -s core/db/tests -v

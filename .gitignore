@@ -24,3 +24,9 @@ docker-compose.override.yml
 
 # Draw.io autosave
 *.drawio.bkp
+
+# Benchmarks and database dumps
+backup/
+*.dump
+data/benchmark_*.md
+data/benchmark_*.json
