@@ -117,6 +117,28 @@ docker compose run --rm etl
 
 Lệnh này sẽ chạy `python -m core.etl.main_etl` trong container.
 
+### 4.4 Tài khoản PostgreSQL
+
+Compose tạo các tài khoản sau khi khởi tạo volume PostgreSQL mới. Cấu hình mật khẩu riêng trong `.env` theo `.env.example`.
+
+| Tài khoản | Biến mật khẩu | Quyền |
+| --- | --- | --- |
+| `warehouse_migrator` | `POSTGRES_MIGRATOR_PASSWORD` | Sở hữu schema và đối tượng của warehouse, chạy Flyway |
+| `warehouse_etl` | `POSTGRES_ETL_PASSWORD` | Đọc và ghi các bảng cần cho ETL, dùng sequence để sinh khóa |
+| `warehouse_api` | `POSTGRES_API_PASSWORD` | Đọc `dw.v_olist_sales_lines` để chạy KPI |
+| `warehouse_dashboard` | `POSTGRES_DASHBOARD_PASSWORD` | Đọc dữ liệu Gold và audit cần cho dashboard hiện tại |
+
+`POSTGRES_USER` và `POSTGRES_PASSWORD` ở `.env` là tài khoản quản trị để khởi tạo và cấu hình quyền. Các service ETL và dashboard chỉ nhận thông tin đăng nhập PostgreSQL của chính chúng.
+
+**Volume Compose đã có dữ liệu.** Bổ sung bốn biến mật khẩu mới vào `.env` và giữ thông tin đăng nhập quản trị hiện tại. Sau khi ETL đang chạy đã kết thúc, tạo lại container PostgreSQL với cấu hình mới rồi chạy các script trên volume hiện tại.
+
+```powershell
+docker compose up -d --wait postgres
+docker compose exec -T postgres sh -ec 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/02-olist-sales-lines-view.sql -f /docker-entrypoint-initdb.d/03-provision-roles.sql -f /docker-entrypoint-initdb.d/04-configure-warehouse.sql'
+```
+
+Các script cập nhật view, tài khoản và quyền truy cập. Volume và dữ liệu ETL được giữ lại. Với database mới quản lý bằng Flyway, chạy `provision.sql` bằng tài khoản quản trị, chạy `migrate` bằng `warehouse_migrator`, rồi chạy `configure_warehouse.sql` bằng tài khoản quản trị để cấp quyền runtime.
+
 ## 5. Ghi chú kỹ thuật
 
 Dự án hiện đã được tối ưu để xử lý dữ liệu lớn ổn định hơn:
@@ -173,6 +195,7 @@ docker compose exec postgres psql -U warehouse -d warehouse -c "SELECT layer, ch
 - `core/etl/extract.py`, `core/etl/transform.py`, `core/etl/utils.py`: helper ETL
 - `core/db/init.sql`: bootstrap schema cho PostgreSQL
 - `core/db/migration/*.sql`: migration schema
+- `core/db/migration/V7__create_olist_sales_lines_view.sql`: định nghĩa view báo cáo, dùng chung cho Flyway và Docker Compose khi khởi tạo volume mới. Với volume local cũ, xem [cách áp dụng V7](docs/WEEK_1_BASELINE.md#view-báo-cáo-olist).
 - `core/db/tests/scd2_dim_customer_checks.sql`: kiểm tra hồi quy SCD2
 - `core/mongo-init.js`: bootstrap MongoDB
 
