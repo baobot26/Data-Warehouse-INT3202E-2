@@ -692,7 +692,7 @@ def _insert_fact_sales_batch(cur, fact_rows: list[tuple[Any, ...]]) -> None:
     if not fact_rows:
         return
 
-    value_template = "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    value_template = "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     values_sql = ", ".join([value_template] * len(fact_rows))
     params = [value for fact_row in fact_rows for value in fact_row]
     cur.execute(
@@ -710,7 +710,11 @@ def _insert_fact_sales_batch(cur, fact_rows: list[tuple[Any, ...]]) -> None:
             address_key,
             payment_key,
             batch_id,
-            silver_id
+            silver_id,
+            source_dataset,
+            source_order_id,
+            source_order_item_id,
+            source_order_status
         )
         VALUES {values_sql}
         ON CONFLICT (order_id) DO UPDATE
@@ -726,6 +730,10 @@ def _insert_fact_sales_batch(cur, fact_rows: list[tuple[Any, ...]]) -> None:
             payment_key = EXCLUDED.payment_key,
             batch_id = EXCLUDED.batch_id,
             silver_id = EXCLUDED.silver_id,
+            source_dataset = EXCLUDED.source_dataset,
+            source_order_id = EXCLUDED.source_order_id,
+            source_order_item_id = EXCLUDED.source_order_item_id,
+            source_order_status = EXCLUDED.source_order_status,
             loaded_at = NOW();
         """,
         params,
@@ -755,9 +763,13 @@ def upsert_fact_sale(cur, row: dict[str, Any], batch_id: uuid.UUID) -> None:
             address_key,
             payment_key,
             batch_id,
-            silver_id
+            silver_id,
+            source_dataset,
+            source_order_id,
+            source_order_item_id,
+            source_order_status
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (order_id) DO UPDATE
         SET customer_key = EXCLUDED.customer_key,
             retailer_key = EXCLUDED.retailer_key,
@@ -771,6 +783,10 @@ def upsert_fact_sale(cur, row: dict[str, Any], batch_id: uuid.UUID) -> None:
             payment_key = EXCLUDED.payment_key,
             batch_id = EXCLUDED.batch_id,
             silver_id = EXCLUDED.silver_id,
+            source_dataset = EXCLUDED.source_dataset,
+            source_order_id = EXCLUDED.source_order_id,
+            source_order_item_id = EXCLUDED.source_order_item_id,
+            source_order_status = EXCLUDED.source_order_status,
             loaded_at = NOW();
         """,
         (
@@ -787,6 +803,10 @@ def upsert_fact_sale(cur, row: dict[str, Any], batch_id: uuid.UUID) -> None:
             payment_key,
             batch_id,
             row["silver_id"],
+            row.get("source_dataset"),
+            row.get("source_order_id"),
+            row.get("source_order_item_id"),
+            row.get("source_order_status"),
         ),
     )
 
@@ -796,36 +816,41 @@ def load_gold(cur, batch_id: uuid.UUID) -> int:
     cur.execute(
         """
         SELECT
-            silver_id,
-            order_id,
-            sold_at,
-            quantity,
-            price,
-            discount,
-            tax,
-            customer_id,
-            customer_name,
-            customer_phone_number,
-            customer_email,
-            customer_membership,
-            product_id,
-            product_name,
-            product_category,
-            product_brand,
-            quantity_in_stock,
-            retailer_id,
-            retailer_name,
-            retailer_phone_number,
-            retailer_email,
-            retailer_rating,
-            street,
-            commune_ward,
-            province_city,
-            payment_type,
-            method_provider
-        FROM silver.orders_clean
-        WHERE batch_id = %s
-        ORDER BY silver_id;
+            s.silver_id,
+            s.order_id,
+            s.sold_at,
+            s.quantity,
+            s.price,
+            s.discount,
+            s.tax,
+            s.customer_id,
+            s.customer_name,
+            s.customer_phone_number,
+            s.customer_email,
+            s.customer_membership,
+            s.product_id,
+            s.product_name,
+            s.product_category,
+            s.product_brand,
+            s.quantity_in_stock,
+            s.retailer_id,
+            s.retailer_name,
+            s.retailer_phone_number,
+            s.retailer_email,
+            s.retailer_rating,
+            s.street,
+            s.commune_ward,
+            s.province_city,
+            s.payment_type,
+            s.method_provider,
+            NULLIF(BTRIM(b.payload #>> '{source,dataset}'), '') AS source_dataset,
+            NULLIF(BTRIM(b.payload #>> '{source,source_order_id}'), '') AS source_order_id,
+            NULLIF(BTRIM(b.payload #>> '{source,source_order_item_id}'), '') AS source_order_item_id,
+            NULLIF(BTRIM(b.payload #>> '{source,source_order_status}'), '') AS source_order_status
+        FROM silver.orders_clean s
+        LEFT JOIN bronze.orders_raw b ON b.bronze_id = s.bronze_id
+        WHERE s.batch_id = %s
+        ORDER BY s.silver_id;
         """,
         (batch_id,),
     )
@@ -933,6 +958,10 @@ def load_gold(cur, batch_id: uuid.UUID) -> int:
                         payment_key,
                         batch_id,
                         record["silver_id"],
+                        record.get("source_dataset"),
+                        record.get("source_order_id"),
+                        record.get("source_order_item_id"),
+                        record.get("source_order_status"),
                     )
                 )
 
