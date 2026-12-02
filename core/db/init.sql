@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS dw.etl_job_audit (
     job_name TEXT NOT NULL,
     start_time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     end_time TIMESTAMPTZ,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('SUCCESS','FAILED','RUNNING')),
     records_processed INTEGER DEFAULT 0,
     error_count INTEGER DEFAULT 0
 );
